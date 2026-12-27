@@ -1,9 +1,7 @@
 package sse
 
 import (
-	"bufio"
 	"bytes"
-	"errors"
 	"io"
 	"net/http"
 	"strconv"
@@ -49,6 +47,7 @@ func Send(res WriteFlusher, buf *bytes.Buffer, msgNumber int, event EventName, d
 	return n, nil
 }
 
+// WriteEventString writes a single SSE event, preserving empty data lines.
 func WriteEventString(buf io.StringWriter, msgNumber int, event EventName, data string) error {
 	if err := writeEachString(buf, []string{
 		"id: ", strconv.Itoa(msgNumber), "\n",
@@ -56,34 +55,17 @@ func WriteEventString(buf io.StringWriter, msgNumber int, event EventName, data 
 	}); err != nil {
 		return err
 	}
-	r := bufio.NewReader(strings.NewReader(data))
-	for {
-		line, err := r.ReadString('\n')
-		if err != nil {
-			if errors.Is(err, io.EOF) {
-				if err := writeDataLine(buf, line); err != nil {
-					return err
-				}
-				_, err := buf.WriteString("\n")
-				return err
-			}
-			return err
-		}
-		if err := writeDataLine(buf, line); err != nil {
+	// A blank line dispatches the event, so prefix every logical line,
+	// including empty ones, and terminate the event only once.
+	data = strings.ReplaceAll(data, "\r\n", "\n")
+	data = strings.ReplaceAll(data, "\r", "\n")
+	for line := range strings.SplitSeq(data, "\n") {
+		if err := writeEachString(buf, []string{"data: ", line, "\n"}); err != nil {
 			return err
 		}
 	}
-}
-
-func writeDataLine(buf io.StringWriter, line string) error {
-	if len(line) > 0 {
-		if err := writeEachString(buf, []string{
-			"data: ", line, "\n",
-		}); err != nil {
-			return err
-		}
-	}
-	return nil
+	_, err := buf.WriteString("\n")
+	return err
 }
 
 func writeEachString(buf io.StringWriter, strs []string) error {
